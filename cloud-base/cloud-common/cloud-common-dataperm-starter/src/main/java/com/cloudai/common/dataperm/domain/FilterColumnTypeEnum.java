@@ -19,6 +19,7 @@ import java.util.regex.Pattern;
  * STRING 长度 ≤50（比较语义=大小写不敏感+尾随空格不敏感，对齐 MySQL utf8mb4_general_ci）；
  * DATE {@code yyyy-MM-dd}；DATETIME {@code yyyy-MM-dd HH:mm:ss}。不校验字典值域
  * （leaveType=9 合法但永不命中——explain 可排查，拍板记档）。
+ * @author jy-root
  */
 public enum FilterColumnTypeEnum {
 

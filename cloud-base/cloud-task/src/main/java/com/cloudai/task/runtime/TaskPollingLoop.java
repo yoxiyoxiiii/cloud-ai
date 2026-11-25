@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
  * 不属 xxl-job CRON 治理域——治理域周期任务走 xxl-job 任务 13，Spring 计划任务注解仓规禁用）。
  * 启动先做孤儿恢复（重启前仍执行中的行重置回排队），再按 pollIntervalMs 周期认领：
  * 容量=并发上限-本机运行数 → 取排队候选 → CAS 条件写认领 → 回查本批行派发执行池；每轮顺带看门狗。
+ * @author jy-root
  */
 @Slf4j
 @Component

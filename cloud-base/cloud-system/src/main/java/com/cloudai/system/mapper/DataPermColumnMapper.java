@@ -8,6 +8,7 @@ import java.util.List;
 /**
  * 数据权限列级规则表 SQL（XML：mapper/DataPermColumnMapper.xml）。
  * 物理删除（设计 D9）：按 save 全删全插维护，无独立 update 路径。
+ * @author jy-root
  */
 public interface DataPermColumnMapper {
 

@@ -65,12 +65,15 @@ public class TaskEngine {
         runningTasks.put(task.getId(), future);
     }
 
-    /** 单任务执行包装（异常分类终态推进）；包内可见供单测直调同步路径 */
+    /** 单任务执行包装（异常分类终态推进）；包内可见供单测直调同步路径
+     *  模板方法/抽象
+     * */
     void run(AsyncTask task) {
         TaskContext ctx = new TaskContext(task.getId(), task.getParams(), mapper,
                 properties.getProgressThrottleMs(), clock);
         try {
             TaskHandler handler = registry.get(task.getTaskType());
+            // 任务执行
             String result = handler.execute(ctx);
             mapper.updateTerminal(task.getId(), AsyncTask.StatusEnum.SUCCESS.getCode(), null, result);
         } catch (TaskCanceledException e) {

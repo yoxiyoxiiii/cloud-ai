@@ -15,6 +15,7 @@ import java.lang.reflect.Method;
  * 文本逐字不变。
  * 切点用字面量形式（不用参数名绑定形式）：绑定式需 -parameters 编译参数解析通知方法参数名，
  * 本工程未启用该编译参数，绑定式切点会静默不命中（运行时实证）；注解值改为反射读取。
+ * @author jy-root
  */
 @Aspect
 public class McpPermissionAspect {

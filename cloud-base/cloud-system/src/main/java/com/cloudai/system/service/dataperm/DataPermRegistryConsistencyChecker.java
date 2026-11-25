@@ -28,6 +28,7 @@ import java.util.List;
  * 载体口径（设计 §3.3 记档）：ApplicationRunner 上下文就绪后执行（@PostConstruct bean 初始化期不宜触 DB
  * 被弃；守护测试测不到运行环境 DB 存量只能作补充）；run 整体 try-catch——检查自身失败 log.error
  * 不影响启动。索引零新增（设计 §8：启动一次性全扫配置态小表，无高频 WHERE 路径）。
+ * @author jy-root
  */
 @Slf4j
 @Component

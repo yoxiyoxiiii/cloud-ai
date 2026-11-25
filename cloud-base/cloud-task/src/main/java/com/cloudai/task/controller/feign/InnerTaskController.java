@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 任务提交面（服务间 inner，契约 §2）：cloud-common-inner-starter 共享密钥准入，
  * 网关屏蔽 /task/inner/**（外网不可达），无登录态——提交人由业务方显式传入。
+ * @author jy-root
  */
 @RestController
 @RequestMapping("/inner/task")
