@@ -30,7 +30,7 @@
             <artifactId>spring-cloud-starter-openfeign</artifactId>
         </dependency>
         <!-- 契约模型校验注解（@NotBlank 等，NotifyClient SendByCodeRequest）编译期可见；
-             运行时校验器由提供方服务自带（沿 cloud-task-api 同款声明） -->
+             运行时校验器由提供方服务自带（api 模块统一口径：只引校验注解 API，不引实现） -->
         <dependency>
             <groupId>jakarta.validation</groupId>
             <artifactId>jakarta.validation-api</artifactId>

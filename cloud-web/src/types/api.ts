@@ -1836,16 +1836,16 @@ export interface InnerSecretStatusVo {
   redisConsistent: boolean
 }
 
-/* ===== 任务中心（契约 2026-11-10-task-center-api）===== */
+/* ===== 异步任务组件管理面（契约 2026-12-03-async-task-component-api §2-§7、§10）===== */
 
-/** 任务状态字面量（契约 §8 状态机）：状态列/按钮显隐/轮询判定统一引用，禁散落魔法数 */
+/** 任务状态字面量（契约 §10 状态机）：状态列/按钮显隐/轮询判定统一引用，禁散落魔法数 */
 export const TASK_STATUS_QUEUED = 0
 export const TASK_STATUS_RUNNING = 1
 export const TASK_STATUS_SUCCESS = 2
 export const TASK_STATUS_FAILED = 3
 export const TASK_STATUS_CANCELED = 4
 
-/** 任务状态文案（契约 §8 枚举）：0 排队 1 执行中 2 成功 3 失败(含超时) 4 已取消 */
+/** 任务状态文案（契约 §10 枚举）：0 排队 1 执行中 2 成功 3 失败(含超时) 4 已取消 */
 export const TASK_STATUS_MAP: Record<number, string> = {
   [TASK_STATUS_QUEUED]: '排队',
   [TASK_STATUS_RUNNING]: '执行中',
@@ -1864,11 +1864,13 @@ export const TASK_STATUS_TAG: Record<number, 'info' | 'warning' | 'success' | 'd
 }
 
 /**
- * 任务行 VO（契约 §3）：taskId 为字符串（Long→String）；progress 0-100；
- * 活动态（排队/执行中）行由列表页 2 秒轮询刷新，终态行字段不再变化；
- * bizKey/phase/errorMsg/startTime/finishTime 可空（null 展示为 -）
+ * 异步任务行 VO（契约 §2）：taskId 为字符串（Long→String）；progress 0-100；
+ * 活动态（排队/执行中）行由页面 2 秒轮询刷新，终态行字段不再变化；
+ * bizKey/phase/errorMsg/createTime/startTime/finishTime 可空（null 展示为 -）。
+ * 类型名带 Async 前缀：与 bpmn 待办 TaskVo 同名会触发接口声明合并（字段集不同即报错），
+ * 两套 VO 必须各自独立
  */
-export interface TaskVo {
+export interface AsyncTaskVo {
   taskId: string
   taskType: string
   /** 业务幂等键（提交可不传） */
@@ -1882,17 +1884,17 @@ export interface TaskVo {
   errorMsg: string | null
   submitBy: string
   submitSource: string
-  createTime: string
+  createTime: string | null
   startTime: string | null
   finishTime: string | null
 }
 
 /**
- * 任务详情 VO（契约 §4）= 列表行全字段 + 提交/执行细节：params/result 为 JSON 原文
+ * 异步任务详情 VO（契约 §3）= 行全字段 + 提交/执行细节：params/result 为 JSON 原文
  * （前端解析失败兜底原文展示）；cancelRequested 1=执行中已请求取消（协作式，
  * handler 下一检查点生效后转已取消）；executorId 认领执行器标识（未认领 null）
  */
-export interface TaskDetailVo extends TaskVo {
+export interface AsyncTaskDetailVo extends AsyncTaskVo {
   params: string | null
   result: string | null
   timeoutSeconds: number
@@ -1900,8 +1902,8 @@ export interface TaskDetailVo extends TaskVo {
   executorId: string | null
 }
 
-/** 任务分页查询入参（契约 §3）：status 精确（0-4）/ taskType / submitBy 均可选，rows 按提交时间倒序 */
-export interface TaskPageQuery {
+/** 异步任务分页查询入参（契约 §2）：status 精确（0-4）/ taskType / submitBy 均可选，rows 按提交时间倒序 */
+export interface AsyncTaskPageQuery {
   pageNum: number
   pageSize: number
   status?: number
@@ -1918,7 +1920,7 @@ export interface DemoSubmitPayload {
   failPercent?: number
 }
 
-/** 任务提交结果（契约 §2）：taskId 为后续查询/取消/重试凭据（字符串） */
+/** 任务提交结果（契约 §7）：taskId 为后续查询/取消/重试凭据（字符串） */
 export interface TaskSubmitResult {
   taskId: string
 }
@@ -1961,4 +1963,46 @@ export interface WorkbenchVo {
   approval: AggregateSectionVo<PageResult<ApprovalVo>>
   /** 未读通知摘要段（cloud-system，登录即可） */
   notify: AggregateSectionVo<NotifySummaryVo>
+}
+
+/* ===== 聚合服务异步任务总览（契约 2026-12-03-async-task-component-api §8）===== */
+
+/**
+ * 各状态计数（契约 §8 AsyncTaskCountVo）：计数是 JSON number（与分页 total 的 Long→String 口径
+ * 不同，计数无精度问题）；终态计数受各服务保留期清理约束（默认 30 天内的行）
+ */
+export interface AsyncTaskCountVo {
+  queued: number
+  running: number
+  success: number
+  failed: number
+  canceled: number
+  /** 五者之和 */
+  total: number
+}
+
+/** 服务摘要（契约 §6 / §8 AsyncTaskSummaryVo）= 计数 + 提供方服务名；每个接入任务组件的服务一份 */
+export interface AsyncTaskSummaryVo extends AsyncTaskCountVo {
+  /** 提供方服务名（spring.application.name） */
+  service: string
+}
+
+/**
+ * 总览聚合的服务段（契约 §8 AsyncTaskSectionVo）：通用段结构（status/msg/data）之上加 service/gatewayPath；
+ * status ≠ 200 时 data 恒 null，只允许在 200 分支解引用计数
+ */
+export interface AsyncTaskSectionVo extends AggregateSectionVo<AsyncTaskSummaryVo> {
+  /** 服务名（来自聚合静态配置） */
+  service: string
+  /** 该服务的网关前缀（来自聚合静态配置）——明细接口路径由此拼接：`${gatewayPath}/async-task/...` */
+  gatewayPath: string
+}
+
+/**
+ * 异步任务总览聚合 VO（契约 §8）：每个接入任务组件的服务一段，顺序 = 聚合配置顺序；
+ * total 只对 status=200 的段求和——有段失败时它是部分值，消费侧据段状态给出提示
+ */
+export interface AsyncTaskOverviewVo {
+  services: AsyncTaskSectionVo[]
+  total: AsyncTaskCountVo
 }

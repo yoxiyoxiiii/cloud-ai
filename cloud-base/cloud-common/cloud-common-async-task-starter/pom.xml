@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.cloudai</groupId>
+        <artifactId>cloud-common</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>cloud-common-async-task-starter</artifactId>
+    <name>cloud-common-async-task-starter</name>
+    <description>异步任务组件（DB 轮询执行引擎 + 内置管理面 + 提交/失败告警 SPI；宿主开启 cloud.common.async-task.enabled 才装配，表落宿主自己的库）</description>
+
+    <dependencies>
+        <!-- R 统一返回 / BusinessException / PageQuery / PageResult -->
+        <dependency>
+            <groupId>com.cloudai</groupId>
+            <artifactId>cloud-common-core-starter</artifactId>
+        </dependency>
+        <!-- 表访问（MyBatis-Plus + 分页插件）；mapper 接口/XML 与事务加入能力由此传递 -->
+        <dependency>
+            <groupId>com.cloudai</groupId>
+            <artifactId>cloud-common-mybatis-starter</artifactId>
+        </dependency>
+        <!-- 内置管理面 @PreAuthorize 生效前提（方法安全由宿主的 CommonSecurityAutoConfiguration 开启） -->
+        <dependency>
+            <groupId>com.cloudai</groupId>
+            <artifactId>cloud-common-security-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 仅供测试：自动装配与事务加入验证用内存库（宿主运行期用自己的数据源） -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

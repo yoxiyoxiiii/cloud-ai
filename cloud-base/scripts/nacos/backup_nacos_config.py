@@ -9,7 +9,7 @@
 同时为仓库内服务生成 <服务>/src/main/resources/application-local.yml（gitignored）：
   有 dataId 的服务 = cloud-common + 服务 yaml 快照多文档合并 + local 离线段；
   gateway 无 dataId，按内置模板 = cloud-common 快照 + 离线段（验签必需 cloud.jwt.secret）。
-离线段 = Nacos discovery/import-check 关闭 + 七服务静态实例表（local 模式下 lb:// 解析来源）。
+离线段 = Nacos discovery/import-check 关闭 + 六服务静态实例表（local 模式下 lb:// 解析来源）。
 
 安全口径：stdout 只打印配置键名、MD5、大小与双租户差异结论，绝不打印配置内容。
 
@@ -38,7 +38,6 @@ STATIC_INSTANCES = [
     ("cloud-sso", "http://127.0.0.1:9201"),
     ("cloud-system", "http://127.0.0.1:9202"),
     ("cloud-bpmn", "http://127.0.0.1:9203"),
-    ("cloud-task", "http://127.0.0.1:9204"),
     ("cloud-aggregate", "http://127.0.0.1:9205"),
     ("cloud-base-rag", "http://127.0.0.1:8011"),
     ("cloud-base-agent", "http://127.0.0.1:8012"),

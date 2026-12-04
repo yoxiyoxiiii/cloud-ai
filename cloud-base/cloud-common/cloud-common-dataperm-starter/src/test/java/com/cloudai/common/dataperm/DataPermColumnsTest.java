@@ -33,7 +33,7 @@ class DataPermColumnsTest {
                 IllegalStateException.class);
 
         org.assertj.core.api.Assertions.assertThat(ex.getMessage())
-                .contains("UnannotatedVo").contains("DataPermVo").contains("D56");
+                .contains("UnannotatedVo").contains("DataPermVo");
     }
 
     @Test

@@ -27,5 +27,6 @@
         <module>cloud-common-xxljob-starter</module>
         <module>cloud-common-mcp-starter</module>
         <module>cloud-common-inner-starter</module>
+        <module>cloud-common-async-task-starter</module>
     </modules>
 </project>

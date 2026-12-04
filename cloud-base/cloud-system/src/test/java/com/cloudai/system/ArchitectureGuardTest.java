@@ -302,7 +302,7 @@ class ArchitectureGuardTest {
     @Test
     void feignClients_mustNotBeDeclaredInServiceModules() throws IOException {
         List<String> violations = new ArrayList<>();
-        for (String svc : List.of("../cloud-sso", "../cloud-system", "../cloud-bpmn", "../cloud-task")) {
+        for (String svc : List.of("../cloud-sso", "../cloud-system", "../cloud-bpmn")) {
             Path root = Paths.get(svc, "src", "main", "java");
             for (Path file : listFiles(root, "*.java")) {
                 if (Files.readString(file, StandardCharsets.UTF_8).contains("@FeignClient")) {
@@ -320,8 +320,7 @@ class ArchitectureGuardTest {
     void feignClients_inApiModules_mustDeclareFallbackFactory() throws IOException {
         Pattern annotation = Pattern.compile("@FeignClient\\([^)]*\\)", Pattern.DOTALL);
         List<String> violations = new ArrayList<>();
-        for (String api : List.of("../cloud-api/cloud-bpmn-api", "../cloud-api/cloud-system-api",
-                "../cloud-api/cloud-task-api")) {
+        for (String api : List.of("../cloud-api/cloud-bpmn-api", "../cloud-api/cloud-system-api")) {
             Path root = Paths.get(api, "src", "main", "java");
             for (Path file : listFiles(root, "*.java")) {
                 Matcher m = annotation.matcher(Files.readString(file, StandardCharsets.UTF_8));
@@ -344,7 +343,7 @@ class ArchitectureGuardTest {
     @Test
     void rocketmqConsumers_mustUseIdempotentListener() throws IOException {
         List<String> violations = new ArrayList<>();
-        for (String svc : List.of("../cloud-sso", "../cloud-system", "../cloud-bpmn", "../cloud-task")) {
+        for (String svc : List.of("../cloud-sso", "../cloud-system", "../cloud-bpmn")) {
             Path root = Paths.get(svc, "src", "main", "java");
             for (Path file : listFiles(root, "*.java")) {
                 String source = Files.readString(file, StandardCharsets.UTF_8);
@@ -426,6 +425,29 @@ class ArchitectureGuardTest {
             }
         }
         assertThat(violations).as("@XxlJob 任务类必须落 job/ 包（本地任务模板约定；api jar 框架组件豁免）").isEmpty();
+    }
+
+    // ---- 规则 v9（异步任务组件化）：@Task handler 落位与类型码非空 ----
+
+    /** @Task 注解使用处（带括号；注解声明本身是 @interface 无括号）：必须落 handler/ 包且值非空——
+     *  组件注册表启动期按注解值建类型码索引，落错包或空值在运行期才炸，构建期拦截 */
+    @Test
+    void taskHandler_classes_must_live_in_handler_package_with_type() throws IOException {
+        List<String> violations = new ArrayList<>();
+        for (Path java : listFiles(MAIN_JAVA, "*.java")) {
+            String content = Files.readString(java, StandardCharsets.UTF_8);
+            if (!content.contains("@Task(")) {
+                continue;
+            }
+            if (!java.toString().replace('\\', '/').contains("/handler/")) {
+                violations.add(java.getFileName() + " (@Task outside handler/ package)");
+            }
+            // 空值注解（@Task() 或 @Task）= 类型码缺失，注册表运行期才炸——构建期拦截
+            if (Pattern.compile("@Task\\(\\s*\\)").matcher(content).find()) {
+                violations.add(java.getFileName() + " (@Task value empty)");
+            }
+        }
+        assertThat(violations).as("@Task 任务类必须落 handler/ 包且类型码非空").isEmpty();
     }
 
     /** 提取第 idx 行的方法声明名；注释/注解/private/protected/语句关键字行返回 null */

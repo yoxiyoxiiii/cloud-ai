@@ -41,13 +41,6 @@ spring:
             - Path=/ai/rag/mcp/**
           filters:
             - SetStatus=403
-        # 任务提交面屏蔽（契约 2026-11-10-task-center-api §1）：/inner/task 仅服务间共享密钥面
-        - id: inner-block-task
-          uri: no://op
-          predicates:
-            - Path=/task/inner/**
-          filters:
-            - SetStatus=403
         - id: cloud-sso
           uri: lb://cloud-sso
           predicates:
@@ -64,12 +57,6 @@ spring:
           uri: lb://cloud-bpmn
           predicates:
             - Path=/bpmn/**
-          filters:
-            - StripPrefix=1
-        - id: cloud-task
-          uri: lb://cloud-task
-          predicates:
-            - Path=/task/**
           filters:
             - StripPrefix=1
         # 纯读聚合服务（契约 2026-11-14-aggregate-workbench-api §6）：工作台三段单请求出口
@@ -125,12 +112,10 @@ cloud:
         - /sso/demo
         - /system/demo
         - /bpmn/demo
-        - /task/demo
         - /aggregate/demo
         - /sso/inner/
         - /system/inner/
         - /bpmn/inner/
-        - /task/inner/
         - /system/mcp
         - /ai/rag/mcp
         - /actuator

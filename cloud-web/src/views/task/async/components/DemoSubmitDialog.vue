@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * 提交演示任务弹窗（契约 §7，端点 /system/task-demo/submit——在 cloud-system，
- * 服务内经 Feign 转 cloud-task 的 inner 提交面；提交人/来源由服务端从登录态填充）。
+ * 提交演示任务弹窗（契约 2026-12-03-async-task-component-api §7，端点 /system/task-demo/submit——
+ * 固定在 cloud-system，进程内提交到该服务的任务引擎；提交人/来源由服务端从登录态填充）。
  * 两参数均可选带默认值（total=100 / failPercent=0）；failPercent>0 用于注入失败，
  * 验证重试/失败/告警链路——种子场景「Java 侧演示性批量任务」的入口。
  */
@@ -65,7 +65,7 @@ async function handleSubmit(): Promise<void> {
     emit('success')
     emit('update:modelValue', false)
   } catch {
-    // 拦截器已统一 toast（6002 参数越界 / cloud-task 不可用时 Feign 降级 msg 透出）；弹窗保持打开
+    // 拦截器已统一 toast（6002 参数越界 / 6001 类型未注册 / 6003 幂等键冲突）；弹窗保持打开
   } finally {
     loading.value = false
   }

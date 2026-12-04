@@ -18,7 +18,6 @@
         <module>cloud-sso</module>
         <module>cloud-system</module>
         <module>cloud-bpmn</module>
-        <module>cloud-task</module>
         <module>cloud-aggregate</module>
     </modules>
 
@@ -145,6 +144,11 @@
                 <artifactId>cloud-common-inner-starter</artifactId>
                 <version>${project.version}</version>
             </dependency>
+            <dependency>
+                <groupId>com.cloudai</groupId>
+                <artifactId>cloud-common-async-task-starter</artifactId>
+                <version>${project.version}</version>
+            </dependency>
             <!-- 服务间契约 api 模块（2026-10-09 Feign 统一接口层） -->
             <dependency>
                 <groupId>com.cloudai</groupId>
@@ -154,11 +158,6 @@
             <dependency>
                 <groupId>com.cloudai</groupId>
                 <artifactId>cloud-system-api</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.cloudai</groupId>
-                <artifactId>cloud-task-api</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <!-- 三方 -->

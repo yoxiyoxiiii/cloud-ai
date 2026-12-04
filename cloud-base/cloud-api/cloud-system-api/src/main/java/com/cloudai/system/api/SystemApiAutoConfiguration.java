@@ -1,5 +1,6 @@
 package com.cloudai.system.api;
 
+import com.cloudai.system.api.fallback.AsyncTaskSummaryClientFallbackFactory;
 import com.cloudai.system.api.fallback.DataPermClientFallbackFactory;
 import com.cloudai.system.api.fallback.NotifyClientFallbackFactory;
 import com.cloudai.system.api.fallback.NotifyUserClientFallbackFactory;
@@ -36,5 +37,11 @@ public class SystemApiAutoConfiguration {
     @Bean
     public NotifyUserClientFallbackFactory notifyUserClientFallbackFactory() {
         return new NotifyUserClientFallbackFactory();
+    }
+
+    /** 异步任务摘要客户端降级（契约 2026-12-03-async-task-component-api §6/§8：聚合服务 async-task 段） */
+    @Bean
+    public AsyncTaskSummaryClientFallbackFactory asyncTaskSummaryClientFallbackFactory() {
+        return new AsyncTaskSummaryClientFallbackFactory();
     }
 }

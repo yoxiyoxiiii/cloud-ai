@@ -23,7 +23,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -34,6 +33,7 @@ import java.util.function.Supplier;
  * 工作台三段编排：身份校验 → 段准入预判 → 并行三段（各自独立 try/catch）→ 装配。
  * 段式失败状态：任何一段异常不外抛、不影响其它段与整体 code=200（契约 §2）。
  * 下游复用外部用户面，X-User-* 五头经 ThreadLocal 上下文透传（并行线程不继承请求上下文）。
+ * 段准入预判与段状态转译的公共口径在同包 SectionStatusMapper（与异步任务总览编排共用）。
  */
 @Slf4j
 @Service
@@ -49,9 +49,6 @@ public class WorkbenchService {
     /** 段取数参数固定（契约 §1.1：聚合服务内写死不暴露给前端，段参数扩展留给未来轮） */
     private static final int FIXED_PAGE_NUM = 1;
     private static final int FIXED_PAGE_SIZE = 5;
-
-    /** Feign 调用异常段文案（契约 §2 转译表：非降级异常的兜底文案） */
-    private static final String DOWNSTREAM_CALL_FAILED_MSG = "下游调用异常";
 
     private final BpmnWorkbenchClient bpmnWorkbenchClient;
     private final NotifyUserClient notifyUserClient;
@@ -123,29 +120,31 @@ public class WorkbenchService {
 
     /** todo 段：准入预判（无 bpmn:task:list 不发下游，省掉注定 403 的调用）→ 取数 → 转译装配 */
     private TodoSectionVo buildTodoSection() {
-        if (!hasPerm(PERM_TASK_LIST)) {
+        if (!SectionStatusMapper.hasPerm(PERM_TASK_LIST)) {
             return todoSection(SectionStatusEnum.NO_PERM, ErrorCode.FORBIDDEN.getMsg(), null);
         }
         try {
             R<PageResult<TaskVo>> resp = bpmnWorkbenchClient.todo(FIXED_PAGE_NUM, FIXED_PAGE_SIZE);
-            return todoSection(statusOf(resp), msgOf(resp), successData(resp));
+            return todoSection(SectionStatusMapper.statusOf(resp), SectionStatusMapper.msgOf(resp),
+                    SectionStatusMapper.successData(resp));
         } catch (Exception e) {
             log.error("工作台 todo 段下游调用失败", e);
-            return todoSection(SectionStatusEnum.DOWNSTREAM_ERROR, DOWNSTREAM_CALL_FAILED_MSG, null);
+            return todoSection(SectionStatusEnum.DOWNSTREAM_ERROR, SectionStatusMapper.DOWNSTREAM_CALL_FAILED_MSG, null);
         }
     }
 
     /** approval 段：准入预判（无 bpmn:approval:list 不发下游）→ 取数 → 转译装配 */
     private ApprovalSectionVo buildApprovalSection() {
-        if (!hasPerm(PERM_APPROVAL_LIST)) {
+        if (!SectionStatusMapper.hasPerm(PERM_APPROVAL_LIST)) {
             return approvalSection(SectionStatusEnum.NO_PERM, ErrorCode.FORBIDDEN.getMsg(), null);
         }
         try {
             R<PageResult<ApprovalVo>> resp = bpmnWorkbenchClient.page(FIXED_PAGE_NUM, FIXED_PAGE_SIZE);
-            return approvalSection(statusOf(resp), msgOf(resp), successData(resp));
+            return approvalSection(SectionStatusMapper.statusOf(resp), SectionStatusMapper.msgOf(resp),
+                    SectionStatusMapper.successData(resp));
         } catch (Exception e) {
             log.error("工作台 approval 段下游调用失败", e);
-            return approvalSection(SectionStatusEnum.DOWNSTREAM_ERROR, DOWNSTREAM_CALL_FAILED_MSG, null);
+            return approvalSection(SectionStatusEnum.DOWNSTREAM_ERROR, SectionStatusMapper.DOWNSTREAM_CALL_FAILED_MSG, null);
         }
     }
 
@@ -153,46 +152,12 @@ public class WorkbenchService {
     private NotifySectionVo buildNotifySection() {
         try {
             R<NotifySummaryVo> resp = notifyUserClient.summary();
-            return notifySection(statusOf(resp), msgOf(resp), successData(resp));
+            return notifySection(SectionStatusMapper.statusOf(resp), SectionStatusMapper.msgOf(resp),
+                    SectionStatusMapper.successData(resp));
         } catch (Exception e) {
             log.error("工作台 notify 段下游调用失败", e);
-            return notifySection(SectionStatusEnum.DOWNSTREAM_ERROR, DOWNSTREAM_CALL_FAILED_MSG, null);
+            return notifySection(SectionStatusEnum.DOWNSTREAM_ERROR, SectionStatusMapper.DOWNSTREAM_CALL_FAILED_MSG, null);
         }
-    }
-
-    /** 段准入预判：X-User-Perms 与下游 authorities 同源（网关同注入），预判与下游判定等价 */
-    private boolean hasPerm(String perm) {
-        Map<String, String> headers = AggregateUserContext.get();
-        String perms = headers == null ? null : headers.get(SecurityConstants.HEADER_USER_PERMS);
-        if (perms == null || perms.isBlank()) {
-            return false;
-        }
-        return Arrays.stream(perms.split(SecurityConstants.PERMS_SEPARATOR))
-                .map(String::trim)
-                .anyMatch(perm::equals);
-    }
-
-    /** 下游 code → 段状态转译（契约 §2 表）：200→200 / 403→7001 / 其它→7002 */
-    private SectionStatusEnum statusOf(R<?> resp) {
-        if (resp.getCode() == ErrorCode.SUCCESS.getCode()) {
-            return SectionStatusEnum.OK;
-        }
-        return resp.getCode() == ErrorCode.FORBIDDEN.getCode()
-                ? SectionStatusEnum.NO_PERM : SectionStatusEnum.DOWNSTREAM_ERROR;
-    }
-
-    /** 段 msg：正常取 SUCCESS 文案、403 沿下游 FORBIDDEN 文案（同源同字）、失败取下游 msg */
-    private String msgOf(R<?> resp) {
-        if (resp.getCode() == ErrorCode.SUCCESS.getCode()) {
-            return ErrorCode.SUCCESS.getMsg();
-        }
-        return resp.getCode() == ErrorCode.FORBIDDEN.getCode()
-                ? ErrorCode.FORBIDDEN.getMsg() : resp.getMsg();
-    }
-
-    /** 段 data：仅正常段透传下游数据，失败段恒 null（契约 §1.2，前端不解引用） */
-    private <D> D successData(R<D> resp) {
-        return resp.getCode() == ErrorCode.SUCCESS.getCode() ? resp.getData() : null;
     }
 
     private TodoSectionVo todoSection(SectionStatusEnum status, String msg, PageResult<TaskVo> data) {

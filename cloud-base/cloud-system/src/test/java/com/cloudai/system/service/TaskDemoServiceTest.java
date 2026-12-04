@@ -1,12 +1,10 @@
 package com.cloudai.system.service;
 
-import com.cloudai.common.core.domain.R;
+import com.cloudai.common.asynctask.domain.AsyncTaskSubmitRequest;
+import com.cloudai.common.asynctask.domain.AsyncTaskSubmitResult;
+import com.cloudai.common.asynctask.spi.AsyncTaskSubmitter;
 import com.cloudai.common.core.exception.BusinessException;
-import com.cloudai.common.security.util.SecurityUtils;
 import com.cloudai.system.dto.DemoTaskSubmitRequest;
-import com.cloudai.task.api.client.TaskSubmitClient;
-import com.cloudai.task.api.domain.TaskSubmitRequest;
-import com.cloudai.task.api.domain.TaskSubmitResult;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -22,17 +20,19 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 演示任务提交单测（契约 2026-11-10-task-center-api §7）：缺省归一、范围越界 6002、
- * 提交人取当前登录账号、远端错误码/降级 msg 原样透出、Feign 异常二层兜底。
+ * 演示任务提交单测（契约 2026-12-03-async-task-component-api §7）：缺省归一、范围越界 6002（本地拦截不打到提交器）、
+ * 提交人取当前登录账号、提交器返回的 taskId 透出、提交器业务异常（6001/6003）原样透出。
  */
 @ExtendWith(MockitoExtension.class)
 class TaskDemoServiceTest {
 
     @Mock
-    private TaskSubmitClient taskSubmitClient;
+    private AsyncTaskSubmitter submitter;
 
     @InjectMocks
     private TaskDemoService service;
@@ -56,18 +56,16 @@ class TaskDemoServiceTest {
 
     @Test
     void submit_defaultsAndPayload() {
-        TaskSubmitResult data = new TaskSubmitResult();
-        data.setTaskId(9L);
-        when(taskSubmitClient.submit(any())).thenReturn(R.ok(data));
-        TaskSubmitResult result = service.submit(new DemoTaskSubmitRequest());
+        when(submitter.submit(any())).thenReturn(9L);
+        AsyncTaskSubmitResult result = service.submit(new DemoTaskSubmitRequest());
         assertThat(result.getTaskId()).isEqualTo(9L);
 
-        ArgumentCaptor<TaskSubmitRequest> captor = ArgumentCaptor.forClass(TaskSubmitRequest.class);
-        org.mockito.Mockito.verify(taskSubmitClient).submit(captor.capture());
-        TaskSubmitRequest sent = captor.getValue();
+        ArgumentCaptor<AsyncTaskSubmitRequest> captor = ArgumentCaptor.forClass(AsyncTaskSubmitRequest.class);
+        verify(submitter).submit(captor.capture());
+        AsyncTaskSubmitRequest sent = captor.getValue();
         assertThat(sent.getTaskType()).isEqualTo("demo-batch");
         assertThat(sent.getParams()).isEqualTo("{\"total\":100,\"failPercent\":0}");
-        assertThat(sent.getSubmitterAccount()).isEqualTo("admin");
+        assertThat(sent.getSubmitBy()).isEqualTo("admin");
         assertThat(sent.getSubmitSource()).isEqualTo("cloud-system");
         assertThat(sent.getBizKey()).isNull();
         assertThat(sent.getMaxRetries()).isNull();
@@ -75,7 +73,7 @@ class TaskDemoServiceTest {
     }
 
     @Test
-    void submit_outOfRange_6002() {
+    void submit_outOfRange_6002_localIntercept() {
         DemoTaskSubmitRequest req = new DemoTaskSubmitRequest();
         req.setTotal(10001);
         assertThatThrownBy(() -> service.submit(req))
@@ -87,44 +85,38 @@ class TaskDemoServiceTest {
         assertThatThrownBy(() -> service.submit(req))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("code", 6002);
+        // 越界在本地拦截：提交器零调用
+        verifyNoInteractions(submitter);
     }
 
-    /** 远端业务错误码（如 6001/6003）原样透出——HTTP 200 + body code/msg */
+    /** 提交器业务异常（类型未注册 6001 / 幂等键冲突 6003）原样透出，不做二次翻译 */
     @Test
-    void submit_remoteBizError_passthroughCodeAndMsg() {
-        when(taskSubmitClient.submit(any())).thenReturn(R.fail(6001, "任务类型未注册"));
+    void submit_submitterBizException_passthrough() {
+        when(submitter.submit(any())).thenThrow(new BusinessException(6003, "幂等键已存在，任务ID: 8"));
         assertThatThrownBy(() -> service.submit(new DemoTaskSubmitRequest()))
                 .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", 6001)
-                .hasMessageContaining("任务类型未注册");
-    }
-
-    /** fallbackFactory 降级 R（1002 + msg）同样透出 */
-    @Test
-    void submit_degradedR_passthrough() {
-        when(taskSubmitClient.submit(any())).thenReturn(R.fail("cloud-task 服务不可用"));
-        assertThatThrownBy(() -> service.submit(new DemoTaskSubmitRequest()))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", 1002)
-                .hasMessageContaining("cloud-task 服务不可用");
-    }
-
-    /** 熔断未包装时的二层兜底（catch FeignException 路径） */
-    @Test
-    void submit_feignException_translatesToUnavailable() {
-        when(taskSubmitClient.submit(any())).thenThrow(new RuntimeException("connect refused"));
-        assertThatThrownBy(() -> service.submit(new DemoTaskSubmitRequest()))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", 1002)
-                .hasMessageContaining("cloud-task 服务不可用");
+                .hasFieldOrPropertyWithValue("code", 6003)
+                .hasMessageContaining("幂等键已存在");
     }
 
     @Test
     void submit_nullRequest_usesDefaults() {
-        when(taskSubmitClient.submit(any())).thenReturn(R.ok(new TaskSubmitResult()));
+        when(submitter.submit(any())).thenReturn(10L);
         service.submit(null);
-        ArgumentCaptor<TaskSubmitRequest> captor = ArgumentCaptor.forClass(TaskSubmitRequest.class);
-        org.mockito.Mockito.verify(taskSubmitClient).submit(captor.capture());
+        ArgumentCaptor<AsyncTaskSubmitRequest> captor = ArgumentCaptor.forClass(AsyncTaskSubmitRequest.class);
+        verify(submitter).submit(captor.capture());
         assertThat(captor.getValue().getParams()).contains("\"total\":100");
+    }
+
+    @Test
+    void submit_explicitValues_passThrough() {
+        DemoTaskSubmitRequest req = new DemoTaskSubmitRequest();
+        req.setTotal(250);
+        req.setFailPercent(20);
+        when(submitter.submit(any())).thenReturn(11L);
+        service.submit(req);
+        ArgumentCaptor<AsyncTaskSubmitRequest> captor = ArgumentCaptor.forClass(AsyncTaskSubmitRequest.class);
+        verify(submitter).submit(captor.capture());
+        assertThat(captor.getValue().getParams()).isEqualTo("{\"total\":250,\"failPercent\":20}");
     }
 }

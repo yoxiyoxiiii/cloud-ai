@@ -1,5 +1,7 @@
 # API 契约：通用任务中心（cloud-task）
 
+> **已被 2026-12-03 异步任务组件化方案取代**（设计/契约/计划同日三文档：`2026-12-03-async-task-component-api.md` 等），cloud-task 端点随服务退役作废，本文仅作翻案留痕。
+
 - 日期：2026-11-10（定稿）
 - 设计：`docs/superpowers/specs/2026-11-10-task-center-design.md`
 - 结构约定：所有端点 HTTP 恒 200，业务状态看 body `code`（`R<T>`：`{code, msg, data}`，code=200 成功）；id/时间等 Long 字段经全局 Jackson 配置以 **string** 返回（防前端精度丢失）；日期字符串 `yyyy-MM-dd HH:mm:ss`

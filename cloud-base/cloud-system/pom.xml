@@ -84,10 +84,11 @@
             <groupId>com.cloudai</groupId>
             <artifactId>cloud-system-api</artifactId>
         </dependency>
-        <!-- 任务中心契约（契约 2026-11-10-task-center-api §7：演示任务提交经 Feign 转 cloud-task /inner/task） -->
+        <!-- 异步任务组件（契约 2026-12-03-async-task-component-api）：任务表落本服务库、引擎随本进程启停；
+             演示任务提交改进程内调 AsyncTaskSubmitter（cloud.common.async-task.enabled=true 显式启用） -->
         <dependency>
             <groupId>com.cloudai</groupId>
-            <artifactId>cloud-task-api</artifactId>
+            <artifactId>cloud-common-async-task-starter</artifactId>
         </dependency>
         <!-- Feign 熔断包装（fallbackFactory 生效前提，设计 D3） -->
         <dependency>

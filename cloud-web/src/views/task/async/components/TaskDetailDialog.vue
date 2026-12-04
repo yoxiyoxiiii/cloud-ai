@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /**
- * 任务详情弹窗（契约 §3/§4）：打开时按行 taskId 单次拉取详情，之后若任务仍处
- * 活动态（排队/执行中）2 秒轮询刷新（关闭即清 interval，启停口径同列表页）。
+ * 任务详情弹窗（契约 2026-12-03-async-task-component-api §3/§4）：打开时按行 taskId 单次拉取详情，
+ * 之后若任务仍处活动态（排队/执行中）2 秒轮询刷新——弹窗关闭、页面失活（父页 keep-alive 切走）、卸载三者
+ * 任一发生即清 interval，卸载后迟到的响应不再重启；启停口径同列表页。
+ * 请求路径前缀来自父页传入的 servicePath（任务所在服务的网关前缀）——弹窗不自持任何服务前缀。
  * params/result 为提交方/执行器的 JSON 原文——能解析则格式化缩进展示，解析失败兜底原文。
  * 底部取消/重试按钮显隐与列表页同口径（取消=排队/执行中、重试=失败/已取消）；
  * 弹窗内动作成功后重拉详情并 emit('changed') 让列表页对齐真态。
@@ -16,31 +18,38 @@ import {
   TASK_STATUS_QUEUED,
   TASK_STATUS_RUNNING,
   TASK_STATUS_TAG,
-  type TaskDetailVo,
-  type TaskVo,
+  type AsyncTaskDetailVo,
+  type AsyncTaskVo,
 } from '../../../../types/api'
 
 interface Props {
   modelValue: boolean
   /** 列表行数据（打开时取其 taskId 拉详情；列表行字段仅作拉取前的即时回显基底） */
-  task?: TaskVo
+  task?: AsyncTaskVo
+  /** 任务所在服务的网关前缀（如 /system）：详情/取消/重试请求都经它拼 URL */
+  servicePath: string
+  /** 页面是否活跃（父页 keep-alive 失活/卸载时为假）：弹窗轮询随之停起，切回页面自动恢复 */
+  active: boolean
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  // 未传时按活跃处理：轮询行为与引入该 prop 之前一致，不因漏传而静默永不刷新
+  active: true,
+})
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   /** 弹窗内取消/重试已生效（列表页据此重查） */
   changed: []
 }>()
 
-/** 活动态集合（轮询口径同列表页，契约 §8） */
+/** 活动态集合（轮询口径同列表页，契约 §10 状态机） */
 const ACTIVE_STATUSES: readonly number[] = [TASK_STATUS_QUEUED, TASK_STATUS_RUNNING]
-/** 可取消/可重试集合（契约 §5/§6，同列表口径） */
+/** 可取消/可重试集合（契约 §4 取消 / §5 重试，同列表口径） */
 const CANCELABLE_STATUSES: readonly number[] = [TASK_STATUS_QUEUED, TASK_STATUS_RUNNING]
 const RETRYABLE_STATUSES: readonly number[] = [TASK_STATUS_FAILED, TASK_STATUS_CANCELED]
 
 const loading = ref(false)
-const detail = ref<TaskDetailVo>()
+const detail = ref<AsyncTaskDetailVo>()
 /** 行级动作 loading（取消/重试共用，防重复点击） */
 const acting = ref(false)
 
@@ -57,12 +66,12 @@ function prettyJson(text: string | null): string {
 }
 
 async function fetchDetail(): Promise<void> {
-  if (!props.task) {
+  if (!props.task || !props.servicePath) {
     return
   }
   loading.value = true
   try {
-    detail.value = await getTaskDetail(props.task.taskId)
+    detail.value = await getTaskDetail(props.servicePath, props.task.taskId)
   } catch {
     // 拦截器已统一 toast（6006 任务不存在——可能已被保留期清理），保持既有回显
   } finally {
@@ -71,10 +80,12 @@ async function fetchDetail(): Promise<void> {
   }
 }
 
-/* ============ 活动态 2 秒轮询（关闭即清，卸载必清） ============ */
+/* ============ 活动态 2 秒轮询（关闭、页面失活、卸载都停；卸载后迟到响应不得重启） ============ */
 
 const POLL_INTERVAL_MS = 2000
 let pollTimer: ReturnType<typeof setInterval> | undefined
+/** 已卸载标记：卸载后在途请求的迟到响应仍会走到 syncPolling，此后没有任何钩子再停定时器，所以必须在此直接拒绝启动 */
+let unmounted = false
 
 function stopPolling(): void {
   if (pollTimer !== undefined) {
@@ -83,18 +94,36 @@ function stopPolling(): void {
   }
 }
 
+/** 启停口径：弹窗可见 + 页面活跃 + 任务活动态同时满足才启动；任一不满足或已卸载只停不起 */
 function syncPolling(): void {
-  const active = detail.value !== undefined && ACTIVE_STATUSES.includes(detail.value.status)
-  if (active && props.modelValue && pollTimer === undefined) {
+  const activeTask = detail.value !== undefined && ACTIVE_STATUSES.includes(detail.value.status)
+  if (unmounted || !props.active || !props.modelValue || !activeTask) {
+    stopPolling()
+    return
+  }
+  if (pollTimer === undefined) {
     pollTimer = setInterval(() => {
       void fetchDetail()
     }, POLL_INTERVAL_MS)
-  } else if (!active && pollTimer !== undefined) {
-    stopPolling()
   }
 }
 
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(() => {
+  unmounted = true
+  stopPolling()
+})
+
+// 页面失活（父页 keep-alive 切走）立即停、切回页面按当前详情状态恢复——弹窗开着切走页面时后台不再有详情请求
+watch(
+  () => props.active,
+  (active) => {
+    if (active) {
+      syncPolling()
+    } else {
+      stopPolling()
+    }
+  },
+)
 
 watch(
   () => props.modelValue,
@@ -125,7 +154,7 @@ async function handleCancel(): Promise<void> {
   }
   acting.value = true
   try {
-    await cancelTask(row.taskId)
+    await cancelTask(props.servicePath, row.taskId)
     ElMessage.success(
       row.status === TASK_STATUS_RUNNING ? '已请求取消，将在任务下一检查点生效' : '已取消',
     )
@@ -153,7 +182,7 @@ async function handleRetry(): Promise<void> {
   }
   acting.value = true
   try {
-    await retryTask(row.taskId)
+    await retryTask(props.servicePath, row.taskId)
     ElMessage.success('已重新排队')
   } catch {
     // 拦截器已统一 toast（6005 / 6006）

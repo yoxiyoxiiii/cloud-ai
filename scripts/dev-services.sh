@@ -12,7 +12,6 @@
 #   cloud-sso        9201   java -jar（带 --spring.profiles.active=local，下同）
 #   cloud-system     9202   java -jar
 #   cloud-bpmn       9203   java -jar
-#   cloud-task       9204   java -jar
 #   cloud-aggregate  9205   java -jar
 #   cloud-base-rag   8011   uvicorn（uv 绝对路径——不在 Git Bash PATH）
 #   cloud-base-agent 8012   uvicorn（同上；AI 基座拆分后双服务独立工程独立 venv）
@@ -53,7 +52,6 @@ SERVICES=(
   "cloud-sso|9201|java -jar ../../../target/cloud-sso-1.0.0-SNAPSHOT.jar --spring.profiles.active=local|cloud-base/cloud-sso/src/main/resources"
   "cloud-system|9202|java -jar ../../../target/cloud-system-1.0.0-SNAPSHOT.jar --spring.profiles.active=local|cloud-base/cloud-system/src/main/resources"
   "cloud-bpmn|9203|java -jar ../../../target/cloud-bpmn-1.0.0-SNAPSHOT.jar --spring.profiles.active=local|cloud-base/cloud-bpmn/src/main/resources"
-  "cloud-task|9204|java -jar ../../../target/cloud-task-1.0.0-SNAPSHOT.jar --spring.profiles.active=local|cloud-base/cloud-task/src/main/resources"
   "cloud-aggregate|9205|java -jar ../../../target/cloud-aggregate-1.0.0-SNAPSHOT.jar --spring.profiles.active=local|cloud-base/cloud-aggregate/src/main/resources"
 )
 
@@ -167,7 +165,7 @@ cmd_start() {
     echo "  [WARN ] 未找到 uv，跳过自动快照——沿用既有 application-local.yml 继续起服"
   fi
 
-  echo "==> 启动后端业务服务（sso → system → bpmn → task → aggregate，均 local 离线模式）"
+  echo "==> 启动后端业务服务（sso → system → bpmn → aggregate，均 local 离线模式）"
   local row name port cmd dir
   for row in "${SERVICES[@]}"; do
     name="${row%%|*}"; port="$(echo "$row" | cut -d'|' -f2)"

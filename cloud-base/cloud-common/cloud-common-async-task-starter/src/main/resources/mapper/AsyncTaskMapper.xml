@@ -1,0 +1,224 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 流水式表记档：async_task 无 deleted 列（任务行无软删语义，终态行到期物理清理，
+     沿 mq_tx_log/sys_shared_secret 先例）——本 XML 全部语句无 deleted=0 过滤属刻意形态。
+     状态推进全部单语句条件 UPDATE（WHERE status=...）：并发竞争空更新无害，任务域零 @Transactional。
+     归属条件 executor_id：本机路径（执行线程/看门狗/自动重试/恢复/交接）传本机身份，只改自己认领的行；
+     僵尸判死传行自带身份（为空时不加条件），被改丢即多节点下旧副本污染新认领者的数据。 -->
+<mapper namespace="com.cloudai.common.asynctask.mapper.AsyncTaskMapper">
+
+    <sql id="allColumns">
+        id, task_type, biz_key, status, progress, phase, params, result, error_msg,
+        cancel_requested, retry_count, max_retries, timeout_seconds, executor_id,
+        submit_by, submit_source, start_time, finish_time, create_time, update_time
+    </sql>
+
+    <select id="findById" resultType="com.cloudai.common.asynctask.domain.AsyncTask">
+        SELECT <include refid="allColumns"/>
+          FROM async_task
+         WHERE id = #{id}
+    </select>
+
+    <!-- 分页由 PaginationInnerInterceptor 追加 LIMIT 与 COUNT，SQL 不写 LIMIT -->
+    <select id="pageList" resultType="com.cloudai.common.asynctask.domain.AsyncTask">
+        SELECT <include refid="allColumns"/>
+          FROM async_task
+        <where>
+            <if test="status != null">
+                status = #{status}
+            </if>
+            <if test="taskType != null and taskType != ''">
+                AND task_type = #{taskType}
+            </if>
+            <if test="submitBy != null and submitBy != ''">
+                AND submit_by = #{submitBy}
+            </if>
+        </where>
+         ORDER BY create_time DESC, id DESC
+    </select>
+
+    <!-- uk_type_biz 等值探针：biz_key 非空时查重，NULL 键不入本查询（多 NULL 共存=不查重） -->
+    <select id="findByTypeBiz" resultType="com.cloudai.common.asynctask.domain.AsyncTask">
+        SELECT <include refid="allColumns"/>
+          FROM async_task
+         WHERE task_type = #{taskType} AND biz_key = #{bizKey}
+         LIMIT 1
+    </select>
+
+    <insert id="save" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO async_task (task_type, biz_key, status, progress, params, retry_count, max_retries,
+                                timeout_seconds, submit_by, submit_source, create_time, update_time)
+        VALUES (#{taskType}, #{bizKey}, #{status}, #{progress}, #{params}, #{retryCount}, #{maxRetries},
+                #{timeoutSeconds}, #{submitBy}, #{submitSource}, NOW(), NOW())
+    </insert>
+
+    <!-- 认领候选：显式 LIMIT 是认领取数语义（取容量内前 n 条排队行），非分页查询——
+         idx_status_create 等值+排序一次索引完成 -->
+    <select id="listQueuedIds" resultType="long">
+        SELECT id
+          FROM async_task
+         WHERE status = 0
+         ORDER BY create_time, id
+         LIMIT #{limit}
+    </select>
+
+    <!-- CAS 认领：条件写 0→1 落 start_time/executor_id；多实例/并发竞争下 affected&lt;候选数 -->
+    <update id="claimTasks">
+        UPDATE async_task
+           SET status = 1,
+               start_time = NOW(),
+               executor_id = #{executorId},
+               update_time = NOW()
+         WHERE id IN
+        <foreach collection="ids" item="item" open="(" separator="," close=")">
+            #{item}
+        </foreach>
+           AND status = 0
+    </update>
+
+    <!-- 回查本批认领行：executor_id+status 双条件，竞争下只取到自己实际认领的行 -->
+    <select id="listClaimed" resultType="com.cloudai.common.asynctask.domain.AsyncTask">
+        SELECT <include refid="allColumns"/>
+          FROM async_task
+         WHERE executor_id = #{executorId} AND status = 1
+           AND id IN
+        <foreach collection="ids" item="item" open="(" separator="," close=")">
+            #{item}
+        </foreach>
+    </select>
+
+    <!-- 进度条件写：仅执行中行可更新（终态后迟到的进度写为空更新，无害）；归属比对防旧副本写脏新认领者 -->
+    <update id="updateProgress">
+        UPDATE async_task
+           SET progress = #{progress},
+               phase = #{phase},
+               update_time = NOW()
+         WHERE id = #{id} AND status = 1
+        <if test="executorId != null">
+            AND executor_id = #{executorId}
+        </if>
+    </update>
+
+    <!-- 终态推进：动态列（失败带 errorMsg、成功带 result、取消全空）+ finish_time；
+         条件写仅执行中行可进终态（看门狗/执行线程/清扫竞争时空更新无害） -->
+    <update id="updateTerminal">
+        UPDATE async_task
+        <set>
+            status = #{status},
+            <if test="errorMsg != null">
+                error_msg = #{errorMsg},
+            </if>
+            <if test="result != null">
+                result = #{result},
+            </if>
+            finish_time = NOW(),
+            update_time = NOW(),
+        </set>
+         WHERE id = #{id} AND status = 1
+        <if test="executorId != null">
+            AND executor_id = #{executorId}
+        </if>
+    </update>
+
+    <!-- 排队中取消：直接置已取消终态，立即生效 -->
+    <update id="cancelQueued">
+        UPDATE async_task
+           SET status = 4,
+               finish_time = NOW(),
+               update_time = NOW()
+         WHERE id = #{id} AND status = 0
+    </update>
+
+    <!-- 执行中协作式取消：仅置标志，handler 下一检查点响应后转终态 -->
+    <update id="flagCancelRunning">
+        UPDATE async_task
+           SET cancel_requested = 1,
+               update_time = NOW()
+         WHERE id = #{id} AND status = 1
+    </update>
+
+    <!-- 手动重试端点：失败/已取消回排队，进度/错误/结果/取消标志/执行轨迹全清 -->
+    <update id="retryTask">
+        UPDATE async_task
+           SET status = 0,
+               progress = 0,
+               phase = NULL,
+               result = NULL,
+               error_msg = NULL,
+               cancel_requested = 0,
+               retry_count = retry_count + 1,
+               start_time = NULL,
+               finish_time = NULL,
+               executor_id = NULL,
+               update_time = NOW()
+         WHERE id = #{id} AND status IN (3, 4)
+    </update>
+
+    <!-- 自动重试（执行异常且 retry_count&lt;max_retries）：本机执行中行原子重置回队尾，进度清零 -->
+    <update id="requeueFailed">
+        UPDATE async_task
+           SET status = 0,
+               progress = 0,
+               phase = NULL,
+               error_msg = NULL,
+               cancel_requested = 0,
+               retry_count = retry_count + 1,
+               start_time = NULL,
+               finish_time = NULL,
+               executor_id = NULL,
+               update_time = NOW()
+         WHERE id = #{id} AND status = 1
+        <if test="executorId != null">
+            AND executor_id = #{executorId}
+        </if>
+    </update>
+
+    <!-- 启动恢复与停机交接共用：只重置带本机身份的执行中行（启动瞬间本机无在途任务，带本机身份的执行中行
+         必来自上一次生命周期；停机时在途任务交接回队让其它节点接手）；不消耗 retry_count（恢复不算重试）；
+         cancel_requested 保留（执行中被请求取消的行恢复后 handler 首个检查点即转取消，保持用户取消意图） -->
+    <update id="requeueOwnRunning">
+        UPDATE async_task
+           SET status = 0,
+               executor_id = NULL,
+               start_time = NULL,
+               update_time = NOW()
+         WHERE status = 1
+           AND executor_id = #{executorId}
+    </update>
+
+    <!-- 本机看门狗：本机身份的执行中行按数据库时钟判超时（时区/漂移不影响判定），返回 id 交引擎与运行表取交集 -->
+    <select id="listOwnTimedOutIds" resultType="long">
+        SELECT id
+          FROM async_task
+         WHERE status = 1
+           AND executor_id = #{executorId}
+           AND TIMESTAMPADD(SECOND, timeout_seconds, start_time) &lt; NOW()
+         ORDER BY id
+    </select>
+
+    <!-- 僵尸兜底：任意节点的执行中行超过「超时 + 宽限」仍执行中=归属节点已死或看门狗漏网，清扫判死
+         （宽限秒数来自配置 zombie-grace-seconds，不再写死在 SQL 里） -->
+    <select id="listZombieRunning" resultType="com.cloudai.common.asynctask.domain.AsyncTask">
+        SELECT <include refid="allColumns"/>
+          FROM async_task
+         WHERE status = 1
+           AND TIMESTAMPADD(SECOND, timeout_seconds + #{graceSeconds}, start_time) &lt; NOW()
+         ORDER BY id
+         LIMIT #{limit}
+    </select>
+
+    <!-- 终态行保留期物理清理：分批推进，待处理/执行中行永不删 -->
+    <delete id="deleteTerminalBefore">
+        DELETE FROM async_task
+         WHERE status IN (2, 3, 4)
+           AND finish_time &lt; #{cutoff}
+         LIMIT #{limit}
+    </delete>
+
+    <!-- 服务摘要：按状态分组计数走 idx_status_create 覆盖索引，缺状态不出现（服务层补 0） -->
+    <select id="countGroupByStatus" resultType="com.cloudai.common.asynctask.domain.AsyncTaskStatusCount">
+        SELECT status, COUNT(*) AS cnt
+          FROM async_task
+         GROUP BY status
+    </select>
+</mapper>

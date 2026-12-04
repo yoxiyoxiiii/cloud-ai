@@ -18,7 +18,7 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 编码规范守护（自 cloud-task 版裁剪适配：纯读聚合服务域规则）。
+ * 编码规范守护（纯读聚合服务域规则；规则形态与各业务服务的守护测试同源）。
  * 源码文本级断言：违反即构建失败并列出文件与行号。零外部依赖。
  * 域特有规则：api 模块镜像字段清单冻结（防镜像漂移，契约 §3）、pom 禁引 inner-starter（§4.3 物理不并存）。
  */
@@ -63,6 +63,10 @@ class AggregateArchitectureGuardTest {
             "processInstanceId", "createTime", "updateTime");
 
     private static final Set<String> NOTIFY_SUMMARY_VO_FIELDS = Set.of("unreadCount", "latestId");
+
+    /** 异步任务摘要镜像（契约 2026-12-03-async-task-component-api §8：AsyncTaskSummaryVo 继承 AsyncTaskCountVo，合计 7 字段） */
+    private static final Set<String> ASYNC_TASK_SUMMARY_VO_FIELDS = Set.of(
+            "service", "queued", "running", "success", "failed", "canceled", "total");
 
     @Test
     void controller_returns_twoLineStyle_noInlineServiceCall() throws IOException {
@@ -159,13 +163,25 @@ class AggregateArchitectureGuardTest {
                 .containsExactlyInAnyOrderElementsOf(NOTIFY_SUMMARY_VO_FIELDS);
     }
 
+    /** 异步任务摘要镜像分两个文件（子类 service + 父类六个计数），取并集与契约清单比对 */
+    @Test
+    void mirror_asyncTaskSummaryVo_fields_frozen() throws IOException {
+        Set<String> names = extractFieldNames(SYSTEM_API_DOMAIN.resolve("AsyncTaskSummaryVo.java"));
+        names.addAll(extractFieldNames(SYSTEM_API_DOMAIN.resolve("AsyncTaskCountVo.java")));
+        assertThat(names)
+                .as("AsyncTaskSummaryVo 镜像字段须与契约 2026-12-03-async-task-component-api §8 逐字一致（7 字段）")
+                .containsExactlyInAnyOrderElementsOf(ASYNC_TASK_SUMMARY_VO_FIELDS);
+    }
+
     /** 镜像类禁带下游专用注解（翻译/数据权限注解是下游职责，镜像纯转发 JSON） */
     @Test
     void mirror_classes_must_not_carry_downstream_annotations() throws IOException {
         List<Path> mirrors = List.of(
                 BPMN_API_DOMAIN.resolve("TaskVo.java"),
                 BPMN_API_DOMAIN.resolve("ApprovalVo.java"),
-                SYSTEM_API_DOMAIN.resolve("NotifySummaryVo.java"));
+                SYSTEM_API_DOMAIN.resolve("NotifySummaryVo.java"),
+                SYSTEM_API_DOMAIN.resolve("AsyncTaskSummaryVo.java"),
+                SYSTEM_API_DOMAIN.resolve("AsyncTaskCountVo.java"));
         List<String> violations = new ArrayList<>();
         for (Path mirror : mirrors) {
             String content = Files.readString(mirror, StandardCharsets.UTF_8);

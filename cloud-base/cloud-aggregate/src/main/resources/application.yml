@@ -30,9 +30,16 @@ management:
 
 # 段并行线程池（cloud.aggregate.*，架构口径非密钥仓库化，Nacos 可覆盖）：
 #   pool-size=8 线程池 core=max（3 段 × 并发请求余量；SynchronousQueue 不堆积 + CallerRuns 池满退化串行）
+# 异步任务总览的下游服务静态表（契约 2026-12-03-async-task-component-api §8）：
+#   service = Nacos 服务名（同时是摘要客户端注册表的查找键，配置了却无客户端的段返回 7002）
+#   gateway-path = 该服务的网关前缀（前端据此拼明细接口）；非密钥入仓，Nacos 覆盖时列表整体替换
 cloud:
   aggregate:
     pool-size: 8
+    async-task:
+      services:
+        - service: cloud-system
+          gateway-path: /system
 
 # Nacos 配置 import 门控：local 激活时跳过 import（本地离线模式——配置取备份脚本生成的
 # application-local.yml，从本 src/main/resources 目录启动才命中 file:./ 搜索位，不触碰 Nacos）；

@@ -26,6 +26,7 @@ DROP TABLE IF EXISTS sys_notify_user_message;
 DROP TABLE IF EXISTS sys_notify_message;
 DROP TABLE IF EXISTS sys_notify_template;
 DROP TABLE IF EXISTS sys_shared_secret;
+DROP TABLE IF EXISTS async_task;
 
 -- 用户
 CREATE TABLE sys_user (
@@ -437,6 +438,39 @@ CREATE TABLE sys_shared_secret (
     KEY idx_scene_status (scene, status)
 ) ENGINE = InnoDB COMMENT = '共享密钥生命周期表（追加式流水：不可编辑不可物理删，状态单调推进）';
 
+-- 异步任务流水表（2026-12-03 异步任务组件化轮，与增量脚本 2026-12-03-async-task-component.sql 等价）：
+-- 由通用组件 cloud-common-async-task-starter 读写，表落宿主库（本库为 cloud-system 接入实例）；
+-- 流水式表：任务行无软删语义，终态行到期物理清理（沿 mq_tx_log / sys_shared_secret 先例）——无 deleted 列；
+-- uk_type_biz=提交幂等查重 + 并发 TOCTOU 兜底（biz_key 可 NULL：多 NULL 共存=不传键不查重）；
+-- idx_status_create=认领扫描（status=0 等值 + create_time 升序）+ 状态筛选分页 + 看门狗/僵尸扫描 + 摘要分组计数；
+-- idx_create_time=无筛选时默认时间倒序分页
+CREATE TABLE async_task (
+    id               BIGINT        NOT NULL AUTO_INCREMENT COMMENT '任务ID（对外字符串化，全局 Jackson Long→String 口径）',
+    task_type        VARCHAR(50)   NOT NULL COMMENT '任务类型码（handler 注册键，如 demo-batch）',
+    biz_key          VARCHAR(100)  DEFAULT NULL COMMENT '业务幂等键（NULL=不查重；非空时与 task_type 库级唯一，防双击/重试风暴重复提交）',
+    status           TINYINT       NOT NULL DEFAULT 0 COMMENT '状态：0排队 1执行中 2成功 3失败(含超时) 4已取消',
+    progress         INT           NOT NULL DEFAULT 0 COMMENT '进度百分比 0-100',
+    phase            VARCHAR(50)   DEFAULT NULL COMMENT '执行阶段描述（handler 上报，如 批处理中）',
+    params           JSON          DEFAULT NULL COMMENT '任务参数（提交方 JSON 对象文本，handler 按类型自解析）',
+    result           JSON          DEFAULT NULL COMMENT '成功结果摘要（handler 返回，JSON 文本）',
+    error_msg        VARCHAR(1000) DEFAULT NULL COMMENT '失败原因（异常摘要或超时说明；成功/取消为 NULL）',
+    cancel_requested TINYINT       NOT NULL DEFAULT 0 COMMENT '协作式取消标志：1=已请求取消（handler 检查点生效后转取消终态）',
+    retry_count      INT           NOT NULL DEFAULT 0 COMMENT '已重试次数（自动+手动共计数）',
+    max_retries      INT           NOT NULL DEFAULT 3 COMMENT '最大自动重试次数（提交可指定；耗尽后失败为终态）',
+    timeout_seconds  INT           NOT NULL DEFAULT 600 COMMENT '执行超时秒数（提交可指定；超时判失败）',
+    executor_id      VARCHAR(64)   DEFAULT NULL COMMENT '归属执行器标识 host:port（认领时写入；恢复/交接/进度/终态/自动重试按它限定只动本机行）',
+    submit_by        VARCHAR(50)   DEFAULT NULL COMMENT '提交人账号（业务方从登录态显式传入，审计用）',
+    submit_source    VARCHAR(50)   DEFAULT NULL COMMENT '提交来源服务名（如 cloud-system，列表筛选用）',
+    start_time       DATETIME      DEFAULT NULL COMMENT '开始执行时间（超时判定基准，按数据库时钟比较）',
+    finish_time      DATETIME      DEFAULT NULL COMMENT '终态时间',
+    create_time      DATETIME      DEFAULT NULL COMMENT '提交时间',
+    update_time      DATETIME      DEFAULT NULL COMMENT '状态/进度更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_type_biz (task_type, biz_key),
+    KEY idx_status_create (status, create_time),
+    KEY idx_create_time (create_time)
+) ENGINE = InnoDB COMMENT = '异步任务表（异步任务组件流水表，每接入服务库一张；终态行到期物理清理）';
+
 -- ---------- 初始数据 ----------
 -- 内置种子一律显式 is_builtin=1（内置保护契约 §1：后续新增内置种子 SQL 须带 is_builtin=1）
 INSERT INTO sys_role (id, name, role_key, is_builtin, create_time) VALUES (1, '管理员', 'admin', 1, NOW());
@@ -577,7 +611,7 @@ VALUES (4, 'inner_secret_alert', 'inner 密钥轮换告警', 'inner 密钥轮换
         1, 'admin', NOW(), 'admin', NOW());
 
 -- 异步任务失败告警模板（2026-11-10 任务中心轮；与增量脚本 2026-11-10-task-center.sql 段② 等价；
--- 任务首次终态失败时 cloud-task 经 inner 通知端点按 code 取用发 admin 角色）
+-- 任务首次终态失败时由宿主内的任务组件告警回调按 code 取用发 admin 角色——组件化后进程内直调通知发送门面）
 INSERT INTO sys_notify_template (id, code, name, title_template, content_template, type, level,
                                  variables_desc, is_builtin, create_by, create_time, update_by, update_time)
 VALUES (5, 'task_fail_alert', '异步任务失败提醒', '异步任务失败提醒',

@@ -5,8 +5,8 @@ import lombok.Data;
 import java.io.Serializable;
 
 /**
- * 演示任务提交入参（契约 2026-11-10-task-center-api §7）。
- * 两字段均可缺省（默认 100 / 0）；范围校验在 Service 显式做（越界 6002，与任务中心参数错误同码）。
+ * 演示任务提交入参（契约 2026-12-03-async-task-component-api §7）。
+ * 两字段均可缺省（默认 100 / 0）；范围校验在 Service 显式做（越界 6002，与任务组件参数错误同码）。
  */
 @Data
 public class DemoTaskSubmitRequest implements Serializable {

@@ -1,5 +1,7 @@
 # 技术方案：通用任务中心（cloud-task 独立服务，第一轮 Java 侧全链路）
 
+> **已被 2026-12-03 异步任务组件化方案取代**（设计/契约/计划同日三文档：`2026-12-03-async-task-component-design.md` 等），cloud-task 服务已退役，本文仅作翻案留痕。
+
 - 日期：2026-11-10
 - 关联契约：`docs/superpowers/contracts/2026-11-10-task-center-api.md`（前后端唯一对齐物）；实施计划 `docs/superpowers/plans/2026-11-10-task-center.md`
 - 轨道判定：全栈（新服务 cloud-task + cloud-system 两处增量 + 网关 + cloud-web 页面 + e2e）；架构分级 A
