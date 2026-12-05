@@ -18,6 +18,9 @@ import java.util.concurrent.TimeUnit;
  * 启动先做本机恢复（上一次生命周期遗留的、带本机身份的执行中行重置回排队），再按 pollIntervalMs 周期认领：
  * 容量=并发上限-本机运行数 → 取排队候选 → CAS 条件写认领 → 回查本批行派发执行池；每轮顺带本机看门狗。
  * 停机顺序：先停调度（不再认领新行）→ 引擎优雅交接（等在途 → 回队 → 中断）。
+ *
+ * 循环拉取异步任务
+ * spring 容器启动后启动本节点定时任务
  */
 @Slf4j
 public class PollingLoop implements SmartLifecycle {
@@ -43,6 +46,9 @@ public class PollingLoop implements SmartLifecycle {
         this.identity = identity;
     }
 
+    /**
+     * 容器回调启动
+     */
     @Override
     public void start() {
         long interval = properties.getPollIntervalMs();
@@ -50,12 +56,17 @@ public class PollingLoop implements SmartLifecycle {
             throw new IllegalArgumentException("cloud.common.async-task.poll-interval-ms 不得小于 "
                     + MIN_POLL_INTERVAL_MS + "ms: " + interval);
         }
+
+        // 服务启动的时候把（1-执行中）僵尸任务，重新设置状态为0-待执行（排队），重新执行
         recoverOwnRows();
+        // 创建线程池
         scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "async-task-polling");
             thread.setDaemon(true);
             return thread;
         });
+
+        // 定时调度
         scheduler.scheduleWithFixedDelay(this::pollOnce, interval, interval, TimeUnit.MILLISECONDS);
         running = true;
         log.info("任务轮询循环已启动: intervalMs={}, concurrency={}, executorId={}",
@@ -108,7 +119,9 @@ public class PollingLoop implements SmartLifecycle {
             if (claimed == 0) {
                 return;
             }
+            // 获取任务
             List<AsyncTask> tasks = mapper.listClaimed(candidates, executorId);
+            // 分发任务-执行
             tasks.forEach(engine::dispatch);
         } catch (Exception e) {
             log.error("任务轮询单趟异常（不影响后续调度）", e);

@@ -98,6 +98,7 @@ public class AsyncTaskEngine {
         });
         runningTasks.put(task.getId(), future);
         try {
+            // 线程池异步任务执行
             executor.execute(future);
         } catch (RuntimeException e) {
             runningTasks.remove(task.getId());

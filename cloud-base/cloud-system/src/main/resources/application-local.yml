@@ -14,6 +14,11 @@ xxl:
     executor:
       logpath: D:/applogs/xxl-job
       logretentiondays: 30
+
+      appname: cloud-system
+      port: 19202
+      address: http://host.docker.internal:19202
+      accessToken: default_token
 ---
 rocketmq:
   name-server: 127.0.0.1:9876
@@ -31,13 +36,7 @@ cloud:
       validity-hours: 168
       overlap-seconds: 180
       lead-hours: 24
-xxl:
-  job:
-    executor:
-      appname: cloud-system
-      port: 19202
-      address: http://host.docker.internal:19202
-      accessToken: default_token
+
 spring:
   data:
     redis:
