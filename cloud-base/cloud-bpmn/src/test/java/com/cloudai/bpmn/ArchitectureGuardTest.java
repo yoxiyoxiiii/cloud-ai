@@ -1,5 +1,12 @@
 package com.cloudai.bpmn;
 
+import com.cloudai.common.dataperm.declaration.DeclarationKindEnum;
+import com.cloudai.common.dataperm.declaration.ResourceDeclaration;
+import com.cloudai.common.dataperm.declaration.ResourceDeclarationCrossChecks;
+import com.cloudai.common.dataperm.declaration.ResourceDeclarationException;
+import com.cloudai.common.dataperm.declaration.ResourceDeclarationLoader;
+import com.cloudai.common.dataperm.declaration.ResourceDeclarationVerifier;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -14,6 +21,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 /**
  * 编码规范守护（自 cloud-system 复制适配——扫描根 com/cloudai/bpmn，主表清单/DDL 脚本/实体泛型换 bpmn 域对象；
@@ -23,6 +31,12 @@ class ArchitectureGuardTest {
 
     private static final Path MAIN_JAVA = Paths.get("src", "main", "java");
     private static final Path MAIN_MAPPER_XML = Paths.get("src", "main", "resources", "mapper");
+
+    /** 本模块的数据权限资源声明目录（模块构建 cwd = 模块目录） */
+    private static final Path DATAPERM_DECLARATIONS = Paths.get("src", "main", "resources", "dataperm");
+
+    /** 本服务的应用名：声明文件里 service 等于它的，就是本服务持有的资源 */
+    private static final String APPLICATION_NAME = "cloud-bpmn";
 
     /** Controller 两行式：禁止 R.ok( 内联 service 调用/工具构建 */
     private static final Pattern INLINE_R_OK = Pattern.compile("R\\.ok\\([^;)]*(Service\\.|TreeBuilder\\()");
@@ -347,6 +361,152 @@ class ArchitectureGuardTest {
                         Pattern.DOTALL).matcher(pom).find())
                 .as("cloud-bpmn pom 必须依赖 cloud-common-inner-starter（/inner 面准入：提供方漏依赖 = /inner 静默裸奔）")
                 .isTrue();
+    }
+
+    // ---- 数据权限资源声明文件（src/main/resources/dataperm）：声明与代码一致 ----
+
+    /** 声明文件必须通过启动期的同一套核对（与启动校验 bean 调用同一个方法）。启动校验只在容器启动时运行，
+     *  而单测不起容器，所以由本规则在构建期先跑一遍：声明与代码不一致在这里就是构建失败，不必等起服务。 */
+    @Test
+    void datapermDeclarations_passStartupVerification() throws IOException {
+        List<ResourceDeclaration> declarations = ResourceDeclarationLoader.loadDirectory(DATAPERM_DECLARATIONS);
+
+        assertThat(declarations).as("本模块必须有数据权限资源声明文件").isNotEmpty();
+        assertThatCode(() -> ResourceDeclarationVerifier.verifyStartup(declarations, APPLICATION_NAME))
+                .as("声明文件必须通过启动期核对：文件结构、归属、类与字段、读路径标注")
+                .doesNotThrowAnyException();
+    }
+
+    /** 持有方声明的每个可过滤列，在它声明的 mapper XML 里必须有对应的谓词分支（p.field == '字段名'）：
+     *  声明了列而 SQL 没有分支，按这个列配的行级条件会被静默忽略。 */
+    @Test
+    void datapermDeclarations_filterColumnsHaveSqlBranch() throws IOException {
+        List<String> violations = new ArrayList<>();
+        for (ResourceDeclaration d : ResourceDeclarationLoader.loadDirectory(DATAPERM_DECLARATIONS)) {
+            if (!isHeldHere(d) || d.mapperXml() == null) {
+                continue;
+            }
+            Path mapperXml = MAIN_MAPPER_XML.resolve(d.mapperXml());
+            if (!Files.isRegularFile(mapperXml)) {
+                violations.add(d.fileName() + "：mapper-xml 指向的文件不存在 " + mapperXml);
+                continue;
+            }
+            String content = Files.readString(mapperXml, StandardCharsets.UTF_8);
+            for (String field : ResourceDeclarationCrossChecks.listMissingFilterBranches(d, content)) {
+                violations.add(d.fileName() + "：可过滤列 " + field + " 在 " + d.mapperXml() + " 里没有谓词分支");
+            }
+        }
+        assertThat(violations).as("声明文件里的可过滤列必须在 mapper XML 里有 p.field == '字段名' 分支").isEmpty();
+    }
+
+    /** 这份声明是不是本服务持有的资源（service 等于本服务应用名）：只有持有方才有类与 mapper XML 可核对 */
+    private boolean isHeldHere(ResourceDeclaration d) {
+        return APPLICATION_NAME.equals(d.service());
+    }
+
+    /** 求值标注与其所在方法声明之间允许隔的最多行数（标注可折行、方法上可带其他注解） */
+    private static final int EVALUATE_ANNOTATION_LOOKAHEAD = 5;
+
+    /** 文件首部 package 行（类全名 = 包名 + 文件名去掉 .java） */
+    private static final Pattern PACKAGE_LINE = Pattern.compile("^\\s*package\\s+([\\w.]+)\\s*;");
+
+    /** 本模块 main 源码里每个带 @DataPermEvaluate 的方法，都必须登记在某份声明文件的 read-paths 里：
+     *  没登记的受控读路径不受「声明与代码一致」核对约束，列清单改了也没人发现。 */
+    @Test
+    void datapermDeclarations_everyEvaluatedMethodRegistered() throws IOException {
+        List<String> registered = new ArrayList<>();
+        for (ResourceDeclaration d : ResourceDeclarationLoader.loadDirectory(DATAPERM_DECLARATIONS)) {
+            registered.addAll(d.readPaths());
+        }
+        List<String> violations = new ArrayList<>();
+        for (Path file : listFiles(MAIN_JAVA, "*.java")) {
+            String[] lines = Files.readString(file, StandardCharsets.UTF_8).split("\\r?\\n");
+            for (String method : evaluatedMethods(lines)) {
+                String readPath = classNameOf(lines, file) + "#" + method;
+                if (!registered.contains(readPath)) {
+                    violations.add(file + "：" + readPath + " 带求值标注但没有登记在声明文件的 read-paths");
+                }
+            }
+        }
+        assertThat(violations).as("带 @DataPermEvaluate 的读方法必须写进声明文件的 read-paths").isEmpty();
+    }
+
+    /** 逐行找求值标注，返回标注所在方法的方法名；向后几行内找不到方法声明的用 "?" 占位，让它被报成未登记 */
+    private List<String> evaluatedMethods(String[] lines) {
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < lines.length; i++) {
+            if (!lines[i].contains("@DataPermEvaluate(")) {
+                continue;
+            }
+            String name = null;
+            for (int j = i; j < lines.length && j <= i + EVALUATE_ANNOTATION_LOOKAHEAD; j++) {
+                name = extractMethodName(lines, j);
+                if (name != null) {
+                    break;
+                }
+            }
+            names.add(name == null ? "?" : name);
+        }
+        return names;
+    }
+
+    /** 源文件的类全名：package 行 + 文件名去掉 .java（与声明文件 read-paths 的写法一致） */
+    private String classNameOf(String[] lines, Path file) {
+        String simpleName = file.getFileName().toString().replace(".java", "");
+        for (String line : lines) {
+            Matcher m = PACKAGE_LINE.matcher(line);
+            if (m.find()) {
+                return m.group(1) + "." + simpleName;
+            }
+        }
+        return simpleName;
+    }
+
+    /** 规则库所在的服务：跨服务资源的规则存在那里，所以每个跨服务资源在那里必有一份声明文件 */
+    private static final String RULE_LIBRARY_SERVICE = "cloud-system";
+
+    /** 跨服务资源在两个服务里各有一份声明文件：对方目录里必须有同名文件，且两份的共有部分逐键相同。
+     *  规则库所在服务的副本不写类名，读路径所在服务的副本写类名，除此之外不允许有任何差异。 */
+    @Test
+    void datapermDeclarations_remoteCounterpartMatches() throws IOException {
+        List<String> problems = new ArrayList<>();
+        for (ResourceDeclaration d : ResourceDeclarationLoader.loadDirectory(DATAPERM_DECLARATIONS)) {
+            if (d.kind() != DeclarationKindEnum.REMOTE) {
+                continue;
+            }
+            Path counterpart = counterpartDeclaration(d);
+            if (!Files.isRegularFile(counterpart)) {
+                problems.add(d.fileName() + "：对方服务里没有同名声明文件 " + counterpart);
+                continue;
+            }
+            try {
+                ResourceDeclarationCrossChecks.assertSharedSectionEquals(d,
+                        ResourceDeclarationLoader.loadFile(counterpart));
+            } catch (ResourceDeclarationException e) {
+                problems.add(e.getMessage());
+            }
+        }
+        assertThat(problems).as("跨服务资源的两份声明文件必须都存在，且除三个类名键外逐键相同").isEmpty();
+    }
+
+    /** 同一资源在对方服务里的声明文件：本服务是持有方时另一份在规则库所在服务；否则另一份在持有方服务 */
+    private Path counterpartDeclaration(ResourceDeclaration d) {
+        String owner = APPLICATION_NAME.equals(d.service()) ? RULE_LIBRARY_SERVICE : d.service();
+        return Paths.get("..", owner).resolve(DATAPERM_DECLARATIONS).resolve(d.fileName());
+    }
+
+    /** 声明里的每个页面路由必须在前端路由注册表里登记：路由写错，按页面做的数据权限配置就落不到任何页面上。
+     *  前端工程不是本模块的构建依赖，注册表文件不存在时跳过（只检出后端时）。 */
+    @Test
+    void datapermDeclarations_pageRoutesRegisteredInWeb() throws IOException {
+        Path registry = Paths.get("..", "..", "cloud-web", "src", "router", "viewRegistry.ts");
+        Assumptions.assumeTrue(Files.isRegularFile(registry), "前端路由注册表不存在，跳过");
+
+        List<String> missing = ResourceDeclarationCrossChecks.listUnregisteredPageRoutes(
+                ResourceDeclarationLoader.loadDirectory(DATAPERM_DECLARATIONS),
+                Files.readString(registry, StandardCharsets.UTF_8));
+
+        assertThat(missing).as("声明文件的 page-routes 必须在前端路由注册表 viewRegistry.ts 里登记").isEmpty();
     }
 
     // ---- 扫描基础设施 ----

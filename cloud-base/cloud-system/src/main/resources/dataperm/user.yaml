@@ -1,0 +1,18 @@
+# 数据权限资源声明：用户。一个资源一份文件，文件名 = 资源标识。
+# 键的含义与取值规则：docs/superpowers/specs/2026-12-06-dataperm-resource-declaration-files-design.md 第 4 节
+# resource 是规则表存量规则的键，改名会让存量规则失效；类名、字段名写错会导致本服务启动失败。
+# 本资源只做列级权限（kind 为 column_only）：没有可过滤列，行级条件对它不生效。
+order: 30
+resource: user
+label: 用户
+service: cloud-system
+kind: column_only
+vo-class: com.cloudai.system.vo.SysUserVo
+page-routes:
+  - /system/user
+read-paths:
+  - com.cloudai.system.service.SysUserManageService#pageList
+  - com.cloudai.system.service.SysUserManageService#findById
+columns:
+  - mobile
+  - email

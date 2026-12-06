@@ -8,7 +8,7 @@ import java.util.List;
 
 /**
  * 可过滤列声明断言（设计 D32，2026-10-11 谓词轮；D17 fail-fast 口径）：本地资源 register 行
- * 与消费方启动期声明（如 bpmn DataPermColumnDeclarationRunner）共用——violation →
+ * 与消费方启动期声明校验（ResourceDeclarationStartupCheck，按声明文件逐资源调用）共用——violation →
  * IllegalStateException 启动失败（启动期防线不得静默降级）。
  *
  * <p>断言两维：①field ∈ entity 真实实例字段（<b>遍历类层级含父类</b>——createTime 等审计字段

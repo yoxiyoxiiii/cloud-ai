@@ -1,2 +1,3 @@
 com.cloudai.common.dataperm.config.DataPermColumnAdvisorAutoConfiguration
 com.cloudai.common.dataperm.config.DataPermEvaluateAspectAutoConfiguration
+com.cloudai.common.dataperm.config.DataPermDeclarationAutoConfiguration

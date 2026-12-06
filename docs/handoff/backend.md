@@ -43,3 +43,10 @@
 - **命令**：`docker stop nacos` → 直改 nacos_config.config_info 删两租户的 cloud-task.yaml 行（或经 `cloud-base/scripts/nacos/restore_nacos_config.py` 恢复一份去掉该 data_id 的快照）→ `docker start nacos`
 - **预期**：备份脚本 manifest 中 data_id 列表无 cloud-task.yaml（6 → 5 个）；CLAUDE.md 备份段「当前 6 个 data_id」同步改 5。
 - **登记日期**：2026-12-03
+
+## 数据权限资源声明文件化：起服与页面验收未做
+
+- **待办**：资源列清单从 Java 常量迁到各服务 `dataperm/<资源标识>.yaml`（2026-12-06）的运行时验收，因本机 MySQL 3306、Redis 6379 无监听且 Docker 守护进程未运行而挂起；构建期部分已全绿（单测、守护测试、全量构建、fat jar 内声明文件扫描），不在此列。
+- **命令**：`./scripts/dev-services.sh start` 后按序：① 看 cloud-system 与 cloud-bpmn 启动日志（logger `com.cloudai.common.dataperm.declaration.ResourceDeclarationStartupCheck`，INFO）的汇总行；② 以带 `system:dataPerm:list` 权限的账号登录取 token，`curl -s -H "Authorization: Bearer $TOKEN" http://localhost:18080/system/data-perm/resources`；③ 启动失败形态：把 `cloud-base/cloud-bpmn/src/main/resources/dataperm/bpmn_approval.yaml` 的 `entity-class` 改成不存在的类名，`mvn -f cloud-base/pom.xml package -pl cloud-bpmn -am -DskipTests` 重新打包后单独起 cloud-bpmn（启动命令见 CLAUDE.md「Commands」），验完改回并重新打包；④ `cd cloud-e2e` 后依次跑 `npm run e2e:dataperm`、`e2e:dataperm-component`、`e2e:dataperm-predicate`、`e2e:dataperm-operators`、`e2e:dataperm-usercolumn`。
+- **预期**：① cloud-system 日志有 `数据权限资源声明校验通过：资源 3 个（本地 1 / 跨服务 1 / 仅列级 1），可配列 5 个，可过滤列 10 个，受控读路径 7 条`，cloud-bpmn 为 `数据权限资源声明校验通过：资源 1 个（本地 0 / 跨服务 1 / 仅列级 0），可配列 1 个，可过滤列 5 个，受控读路径 3 条`（两行末尾均带「；检查项：文件结构、归属、类与字段、读路径标注」），cloud-sso 与 cloud-aggregate 没有这一行；② code 200，data 依次为 leave、bpmn_approval、user，与改造前一致；③ cloud-bpmn 启动即失败，日志含 `数据权限资源声明文件 bpmn_approval.yaml：entity-class 类 … 不存在或无法加载`（省略号处是改错的类名）；④ 五套用例输出里 `[FAIL]` 计数均为 0（管道会吞退出码，以 `[FAIL]` 行计数为准）。
+- **登记日期**：2026-12-06

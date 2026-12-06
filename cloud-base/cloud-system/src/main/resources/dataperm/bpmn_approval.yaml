@@ -1,0 +1,40 @@
+# 数据权限资源声明：审批单。一个资源一份文件，文件名 = 资源标识。
+# 键的含义与取值规则：docs/superpowers/specs/2026-12-06-dataperm-resource-declaration-files-design.md 第 4 节
+# 本文件是规则库所在服务 cloud-system 持有的副本：规则存在这里，所以列清单必须在这里声明。
+# 读路径与类在 cloud-bpmn，本服务的类加载器看不到对方的类，因此不写 vo-class、entity-class、mapper-xml 三个键；
+# 除这三个键外，必须与 cloud-bpmn 里同名的声明文件逐键相同（构建期守护测试比对）。
+order: 20
+resource: bpmn_approval
+label: 审批单
+service: cloud-bpmn
+kind: remote
+page-routes:
+  - /bpmn/approval
+read-paths:
+  - com.cloudai.bpmn.service.ApprovalQueryService#pageListMy
+  - com.cloudai.bpmn.service.ApprovalQueryService#findById
+  - com.cloudai.bpmn.service.ApprovalQueryService#findDiagram
+columns:
+  - title
+filter-columns:
+  - field: id
+    column: id
+    type: NUMBER
+    label: 审批单号
+  - field: status
+    column: status
+    type: NUMBER
+    label: 状态
+    dict-key: bpmn_approval_status
+  - field: businessType
+    column: business_type
+    type: STRING
+    label: 业务类型
+  - field: createTime
+    column: create_time
+    type: DATETIME
+    label: 发起时间
+  - field: title
+    column: title
+    type: STRING
+    label: 标题

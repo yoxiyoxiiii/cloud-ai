@@ -2,34 +2,32 @@ package com.cloudai.system.service.dataperm;
 
 import com.cloudai.common.core.exception.BusinessException;
 import com.cloudai.common.dataperm.column.DataPermColumns;
+import com.cloudai.common.dataperm.declaration.ResourceDeclaration;
+import com.cloudai.common.dataperm.declaration.ResourceDeclarationException;
+import com.cloudai.common.dataperm.declaration.ResourceDeclarationLoader;
 import com.cloudai.common.dataperm.domain.FilterColumn;
-import com.cloudai.common.dataperm.domain.FilterColumnTypeEnum;
 import com.cloudai.common.dataperm.domain.FilterColumns;
-import com.cloudai.system.entity.SysLeave;
-import com.cloudai.system.vo.SysLeaveVo;
-import com.cloudai.system.vo.SysUserVo;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 数据权限资源注册表（设计 D11 / 重构轮 D15）：resource 取值与每资源列清单的唯一真源——
- * 配置与求值前均经本注册表校验（3034），防自由字符串配错永不命中。
- * Class 化注册（D15）：内部 {@code LinkedHashMap<String, ResourceDef>} + static 块每资源一行
- * {@code register(resource, VoClass, List.of(...可配列), EntityClass, List.of(...可过滤列))}；
- * 可配列受 D17 启动断言防护（声明列 ⊆ VO 真实实例字段且 String 类型），
- * 可过滤列受 D32 断言防护（FilterColumns.assertDeclared 锚 entity 走类层级 + 类型匹配，
- * createTime 在 BaseEntity 父类——与 Applier 仅 getDeclaredFields 的差异记档）。
- * 组件化轮（2026-10-10 D22）双层注册：本地资源 register（voClass/entityClass 可见，走双断言）；
- * 跨服务资源 registerRemote（纯字符串注册，不调类断言——消费方 VO/entity 类对 provider 不可见，
- * 「声明列 ⊆ 消费方字段」断言下沉消费方启动期（DataPermColumns/DataPermColumns.assertDeclared
- * 同构一行）；远程资源对 3034 校验链/配置台下拉/my-scope/DB 一致性检查全部自然工作）。
- * 谓词轮（2026-10-11 D32）双清单显式区分：columns（可配列——列级动作，VO 字段名 String，
- * 既有语义零变化）与 filterColumns（可过滤列——行级条件，entity 字段名 + 裸 DB 列名 + 类型 +
- * 中文名，条件配置 3035 校验与求值 enrichment 的数据源）。
- * 新资源接入 = static 块加一行 + 读路径接求值器与列应用工具（接入模板设计 §5.4 四步）。
- * 列字面量只允许出现在 register 声明行（唯一声明点 = 常量定义的等价物，声明点之外禁散落）。
+ * 数据权限资源注册表：resource 取值与每资源列清单的唯一真源——配置与求值前均经本注册表校验（3034），
+ * 防自由字符串配错永不命中。
+ *
+ * <p>注册表在类加载期由声明文件填充：静态块读取 classpath 上的 {@code dataperm/*.yaml}（每个资源一份），
+ * 按文件里的种类分派给对应的注册方法。可配列与可过滤列各自带一条「声明必须在类上真实存在」的断言，
+ * 断言不过即类初始化失败。声明文件的解析与格式校验在数据权限组件的
+ * {@link ResourceDeclarationLoader}；声明与代码是否一致（类与字段、读路径标注）由该组件的启动校验
+ * bean 在服务启动时核对。</p>
+ *
+ * <p>为什么用静态块而不是 Spring bean：单测不起容器也能直接调用这里的静态方法，调用方零耦合；
+ * 代价是声明文件有问题时类初始化失败，等同服务启动失败——声明错了就不该带着错上线。</p>
+ *
+ * <p>公共方法不随声明形态变化：无论列清单写在哪里，对外只有本类这几个静态查询方法。</p>
+ *
+ * <p>新增资源 = 在 {@code dataperm/} 下加一份声明文件 + 读路径接求值器与列应用工具。</p>
  */
 public final class DataPermResources {
 
@@ -48,24 +46,39 @@ public final class DataPermResources {
     private static final Map<String, ResourceDef> REGISTRY = new LinkedHashMap<>();
 
     static {
-        // 可过滤列 v2（操作符扩展轮 D42/D45）：+title（STRING，PREFIX 兑现后进清单）+ 字典列 dictKey
-        register(LEAVE, SysLeaveVo.class, List.of("title", "reason"), SysLeave.class, List.of(
-                new FilterColumn("id", "id", FilterColumnTypeEnum.NUMBER, "单号", null),
-                new FilterColumn("leaveType", "leave_type", FilterColumnTypeEnum.NUMBER, "请假类型",
-                        "system_leave_type"),
-                new FilterColumn("startDate", "start_date", FilterColumnTypeEnum.DATE, "开始日期", null),
-                new FilterColumn("endDate", "end_date", FilterColumnTypeEnum.DATE, "结束日期", null),
-                new FilterColumn("title", "title", FilterColumnTypeEnum.STRING, "标题", null)));
-        registerRemote(BPMN_APPROVAL, List.of("title"), List.of(
-                new FilterColumn("id", "id", FilterColumnTypeEnum.NUMBER, "审批单号", null),
-                new FilterColumn("status", "status", FilterColumnTypeEnum.NUMBER, "状态",
-                        "bpmn_approval_status"),
-                new FilterColumn("businessType", "business_type", FilterColumnTypeEnum.STRING, "业务类型", null),
-                new FilterColumn("createTime", "create_time", FilterColumnTypeEnum.DATETIME, "发起时间", null),
-                new FilterColumn("title", "title", FilterColumnTypeEnum.STRING, "标题", null)));
-        // 列级-only 资源（列级数据权限轮 D60）：可过滤列恒空清单——行级不可配是注册态约束
-        //（空清单使任何谓词 field 在既有 3035 校验链自然拒绝，零新校验码）
-        registerColumnOnly(USER, SysUserVo.class, List.of("mobile", "email"));
+        List<ResourceDeclaration> declarations = ResourceDeclarationLoader.loadFromClasspath();
+        if (declarations.isEmpty()) {
+            // 空注册表会让所有资源标识被判为无效：打包漏了声明文件时必须在这里就失败，不能静默上线
+            throw new IllegalStateException("数据权限资源声明文件缺失：" + ResourceDeclarationLoader.LOCATION_PATTERN
+                    + " 下没有找到任何声明文件，注册表为空");
+        }
+        declarations.forEach(DataPermResources::registerDeclaration);
+    }
+
+    /**
+     * 按声明文件的种类分派到对应的注册方法：本地资源带 VO 类与实体类，跨服务资源只有列清单，
+     * 仅列级资源只带 VO 类。类名在声明文件里是字符串，这里按全名加载成 Class。
+     */
+    private static void registerDeclaration(ResourceDeclaration d) {
+        switch (d.kind()) {
+            case LOCAL -> register(d.resource(), loadClass(d, "vo-class", d.voClass()), d.columns(),
+                    loadClass(d, "entity-class", d.entityClass()), d.filterColumns());
+            case REMOTE -> registerRemote(d.resource(), d.columns(), d.filterColumns());
+            case COLUMN_ONLY -> registerColumnOnly(d.resource(), loadClass(d, "vo-class", d.voClass()), d.columns());
+        }
+    }
+
+    /**
+     * 按全名加载声明文件里写的类。第二个参数为 false：只加载不初始化，类的静态初始化留给它真正的使用方；
+     * 失败转成带文件名与键名的声明异常，排查时能直接定位到写错的那一行。
+     */
+    private static Class<?> loadClass(ResourceDeclaration d, String key, String className) {
+        try {
+            return Class.forName(className, false, DataPermResources.class.getClassLoader());
+        } catch (ClassNotFoundException e) {
+            throw new ResourceDeclarationException("数据权限资源声明文件 " + d.fileName() + "：" + key + " 类 "
+                    + className + " 不存在或无法加载", e);
+        }
     }
 
     /** 资源定义（D15 + 谓词轮 D32 + 列级轮 D60）：可配列 VO 类（D17 断言锚点，远程 null）+ 可过滤列清单（entity 锚）+ 列级-only 标记 */

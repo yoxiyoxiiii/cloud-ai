@@ -27,7 +27,7 @@ public final class DataPermColumns {
      * 且不报错（静默），启动期显性拦截；随后逐列校验真实实例字段 + String 类型，
      * violation 抛 IllegalStateException（消息含列名/VO 类名/原因）。
      * 两路自动全覆盖：provider 本地 DataPermResources.register（经 assertDeclaredColumns 委托）与
-     * 消费方 DataPermColumnDeclarationRunner——注解义务单点收口，注册行与 runner 零改动。
+     * 消费方启动校验 ResourceDeclarationStartupCheck——注解义务单点收口，两路调用方都只委托本方法。
      */
     public static void assertDeclared(Class<?> voClass, List<String> columns) {
         if (!voClass.isAnnotationPresent(DataPermVo.class)) {
